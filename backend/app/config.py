@@ -58,6 +58,11 @@ class Settings(BaseModel):
     cors_origins: list[str] = _parse_cors_origins(os.getenv("CORS_ORIGINS"))
     cors_origin_regex: str | None = os.getenv("CORS_ORIGIN_REGEX") or None
     min_attempts_for_ml: int = int(os.getenv("MIN_ATTEMPTS_FOR_ML", "10"))
+    auth_secret_key: str = os.getenv(
+        "AUTH_SECRET_KEY",
+        "periodix-dev-auth-signing-key-change-in-production",
+    )
+    auth_token_ttl_seconds: int = int(os.getenv("AUTH_TOKEN_TTL_SECONDS", str(7 * 24 * 3600)))
 
 
 settings = Settings()

@@ -40,16 +40,28 @@ SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine, futu
 
 
 def run_sqlite_migrations(target_engine=engine) -> None:
-    """Safely add newly introduced columns on existing SQLite databases."""
-    if not str(target_engine.url).startswith("sqlite"):
-        return
+    """Safely add newly introduced columns on existing SQLite and PostgreSQL databases."""
+    dialect = str(target_engine.url)
     with target_engine.begin() as conn:
-        columns = {
-            row[1]
-            for row in conn.execute(text("PRAGMA table_info(learner_profiles)")).fetchall()
-        }
-        if columns and "last_quiz_date" not in columns:
-            conn.execute(text("ALTER TABLE learner_profiles ADD COLUMN last_quiz_date VARCHAR(16)"))
+        if dialect.startswith("sqlite"):
+            columns = {
+                row[1]
+                for row in conn.execute(text("PRAGMA table_info(learner_profiles)")).fetchall()
+            }
+            if not columns:
+                return
+            if "last_quiz_date" not in columns:
+                conn.execute(text("ALTER TABLE learner_profiles ADD COLUMN last_quiz_date VARCHAR(16)"))
+            if "email" not in columns:
+                conn.execute(text("ALTER TABLE learner_profiles ADD COLUMN email VARCHAR(160)"))
+                conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_learner_profiles_email ON learner_profiles (email)"))
+            if "password_hash" not in columns:
+                conn.execute(text("ALTER TABLE learner_profiles ADD COLUMN password_hash VARCHAR(255)"))
+        else:
+            conn.execute(text("ALTER TABLE learner_profiles ADD COLUMN IF NOT EXISTS last_quiz_date VARCHAR(16)"))
+            conn.execute(text("ALTER TABLE learner_profiles ADD COLUMN IF NOT EXISTS email VARCHAR(160)"))
+            conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_learner_profiles_email ON learner_profiles (email)"))
+            conn.execute(text("ALTER TABLE learner_profiles ADD COLUMN IF NOT EXISTS password_hash VARCHAR(255)"))
 
 
 def get_db():

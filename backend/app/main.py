@@ -7,29 +7,24 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 
 from app.config import settings
-from app.database import Base, SessionLocal, engine, run_sqlite_migrations
+from app.database import Base, engine, run_sqlite_migrations
 from app.ml.recommender import evaluate_synthetic_benchmark
 from app.models import learner  # noqa: F401 - register ORM models before create_all
 from app.routes.achievements import router as achievements_router
+from app.routes.auth import router as auth_router
 from app.routes.dashboard import router as dashboard_router
 from app.routes.elements import router as elements_router
 from app.routes.health import router as health_router
 from app.routes.quiz import router as quiz_router
 from app.routes.recommendations import router as recommendations_router
 from app.routes.trends import router as trends_router
-from app.services.dashboard_service import ensure_default_learner
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Initialize SQLite schema, apply migrations, and ensure default learner exists on startup."""
+    """Initialize database schema, apply migrations, and pre-warm ML benchmark on startup."""
     Base.metadata.create_all(bind=engine)
     run_sqlite_migrations(engine)
-    db = SessionLocal()
-    try:
-        ensure_default_learner(db)
-    finally:
-        db.close()
     # Pre-warm deterministic ML benchmark evaluation so /api/recommendations stays instant.
     evaluate_synthetic_benchmark()
     yield
@@ -53,6 +48,7 @@ app.add_middleware(
 )
 
 app.include_router(health_router)
+app.include_router(auth_router)
 app.include_router(dashboard_router)
 app.include_router(elements_router)
 app.include_router(quiz_router)
