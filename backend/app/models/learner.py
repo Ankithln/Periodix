@@ -20,6 +20,8 @@ class LearnerProfile(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     username: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    email: Mapped[str | None] = mapped_column(String(160), unique=True, nullable=True, index=True)
+    password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
     display_name: Mapped[str] = mapped_column(String(100), nullable=False)
     focus_goal: Mapped[str] = mapped_column(String(160), nullable=False, default="General Chemistry Mastery")
     xp: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
