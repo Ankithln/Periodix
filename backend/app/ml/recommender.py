@@ -9,6 +9,9 @@ Key guarantees:
    transparent per-topic probability predictions and human-readable explanations.
 """
 
+from copy import deepcopy
+from functools import lru_cache
+
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
@@ -42,11 +45,9 @@ FEATURE_LABELS = {
 }
 
 
-def generate_synthetic_benchmark_dataset(n_samples: int = 360, seed: int = 42) -> pd.DataFrame:
-    """Generate a clearly labeled synthetic learner benchmark dataset for held-out validation.
-
-    This dataset is NEVER presented as real student telemetry.
-    """
+@lru_cache(maxsize=4)
+def _generate_cached_synthetic_df(n_samples: int, seed: int) -> pd.DataFrame:
+    """Build deterministic synthetic benchmark records once per (n_samples, seed)."""
     rng = np.random.default_rng(seed)
 
     topic_codes = rng.integers(0, len(TOPICS), size=n_samples)
@@ -79,9 +80,18 @@ def generate_synthetic_benchmark_dataset(n_samples: int = 360, seed: int = 42) -
     )
 
 
-def evaluate_synthetic_benchmark() -> dict:
-    """Train and evaluate RandomForestClassifier on a held-out synthetic split."""
-    df = generate_synthetic_benchmark_dataset()
+def generate_synthetic_benchmark_dataset(n_samples: int = 360, seed: int = 42) -> pd.DataFrame:
+    """Generate a clearly labeled synthetic learner benchmark dataset for held-out validation.
+
+    This dataset is NEVER presented as real student telemetry.
+    """
+    return _generate_cached_synthetic_df(n_samples, seed).copy()
+
+
+@lru_cache(maxsize=1)
+def _evaluate_synthetic_benchmark_cached() -> dict:
+    """Train and cache deterministic held-out RandomForest benchmark metrics."""
+    df = _generate_cached_synthetic_df(360, 42)
     X = df[FEATURE_COLUMNS]
     y = df["is_correct"]
 
@@ -114,6 +124,14 @@ def evaluate_synthetic_benchmark() -> dict:
             "RandomForestClassifier generalization separately from actual student logs."
         ),
     }
+
+
+def evaluate_synthetic_benchmark() -> dict:
+    """Return cached held-out synthetic benchmark evaluation for RandomForestClassifier."""
+    return dict(_evaluate_synthetic_benchmark_cached())
+
+
+_ML_RECOMMENDATION_CACHE: dict[tuple, dict] = {}
 
 
 def _build_real_learner_dataframe(history_rows: list[QuestionHistory]) -> pd.DataFrame:
@@ -163,6 +181,11 @@ def get_ml_recommendations(db: Session) -> dict:
 
     real_count = len(history_rows)
     min_required = settings.min_attempts_for_ml
+    last_history_id = history_rows[-1].id if history_rows else 0
+    cache_key = (id(db.get_bind()), learner.id, real_count, last_history_id, min_required)
+
+    if real_count >= min_required and cache_key in _ML_RECOMMENDATION_CACHE:
+        return deepcopy(_ML_RECOMMENDATION_CACHE[cache_key])
 
     if real_count < min_required:
         remaining = min_required - real_count
@@ -379,7 +402,7 @@ def get_ml_recommendations(db: Session) -> dict:
         )
     ]
 
-    return {
+    payload = {
         "mode": "ml_personalized",
         "ready_for_ml": True,
         "real_samples_count": real_count,
@@ -395,3 +418,7 @@ def get_ml_recommendations(db: Session) -> dict:
         "topic_predictions": topic_predictions,
         "recommendations": recommendations,
     }
+    if len(_ML_RECOMMENDATION_CACHE) >= 32:
+        _ML_RECOMMENDATION_CACHE.clear()
+    _ML_RECOMMENDATION_CACHE[cache_key] = deepcopy(payload)
+    return payload
