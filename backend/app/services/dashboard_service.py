@@ -13,6 +13,7 @@ from app.models.learner import (
     QuizAttempt,
     TopicPerformance,
 )
+from app.services.achievement_service import compute_rank_from_xp
 
 PLATFORM_PHASES = [
     {
@@ -105,10 +106,8 @@ def ensure_default_learner(db: Session) -> LearnerProfile:
     return learner
 
 
-def get_dashboard_summary(db: Session) -> dict:
-    """Compute real, non-fabricated learner dashboard telemetry from SQLite."""
-    learner = ensure_default_learner(db)
-
+def get_dashboard_summary(db: Session, learner: LearnerProfile) -> dict:
+    """Compute real, non-fabricated dashboard telemetry strictly for the signed-in learner."""
     quiz_agg = db.execute(
         select(
             func.count(QuizAttempt.id),
@@ -229,14 +228,18 @@ def get_dashboard_summary(db: Session) -> dict:
             ],
         }
 
+    rank = compute_rank_from_xp(learner.xp)
+
     return {
         "learner": {
             "id": learner.id,
             "username": learner.username,
+            "email": learner.email,
             "display_name": learner.display_name,
             "focus_goal": learner.focus_goal,
             "xp": learner.xp,
             "streak_days": learner.streak_days,
+            "rank": rank,
             "last_active_at": learner.last_active_at.isoformat() if learner.last_active_at else None,
             "created_at": learner.created_at.isoformat(),
         },
@@ -249,6 +252,7 @@ def get_dashboard_summary(db: Session) -> dict:
             "avg_response_time_ms": avg_response_time_ms,
             "xp": learner.xp,
             "streak_days": learner.streak_days,
+            "rank": rank,
         },
         "topics": {
             "strongest_topic": strongest_topic,
@@ -290,9 +294,13 @@ def get_dashboard_summary(db: Session) -> dict:
     }
 
 
-def update_learner_profile(db: Session, display_name: str, focus_goal: str) -> LearnerProfile:
+def update_learner_profile(
+    db: Session,
+    learner: LearnerProfile,
+    display_name: str,
+    focus_goal: str,
+) -> LearnerProfile:
     """Update learner display name and focus goal, recording an authentic activity event."""
-    learner = ensure_default_learner(db)
     learner.display_name = display_name.strip()
     learner.focus_goal = focus_goal.strip()
     learner.last_active_at = datetime.now(timezone.utc)

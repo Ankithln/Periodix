@@ -17,7 +17,6 @@ from app.models.learner import (
 )
 from app.services.achievement_service import evaluate_achievements
 from app.services.adaptive_service import compute_next_difficulty, select_next_question
-from app.services.dashboard_service import ensure_default_learner
 
 XP_PER_CORRECT = {
     "easy": 10,
@@ -49,13 +48,13 @@ def get_quiz_metadata() -> dict:
 
 def start_quiz_session(
     db: Session,
+    learner: LearnerProfile,
     topic: str = "Mixed",
     difficulty: str = "easy",
     mode: str = "adaptive",
     num_questions: int = 5,
 ) -> dict:
-    """Create a persisted QuizSession and return the first non-repeating question."""
-    learner = ensure_default_learner(db)
+    """Create a persisted QuizSession scoped to the signed-in learner and return first question."""
     valid_topic = topic if topic in ["Mixed", *TOPICS] else "Mixed"
     valid_diff = difficulty if difficulty in DIFFICULTIES else "easy"
     valid_mode = mode if mode in ("adaptive", "fixed") else "adaptive"
@@ -147,26 +146,25 @@ def _update_learning_streak(learner: LearnerProfile) -> None:
 
 def submit_quiz_answer(
     db: Session,
+    learner: LearnerProfile,
     session_id: str,
     question_id: str,
     selected_option: str | None,
     response_time_ms: float,
     timed_out: bool = False,
 ) -> dict:
-    """Evaluate a submitted answer, persist QuestionHistory, scale difficulty, and finalize if done."""
+    """Evaluate a submitted answer, verify session ownership, log history, and adapt difficulty."""
     session = db.scalar(select(QuizSession).where(QuizSession.id == session_id))
     if session is None:
         raise ValueError("Quiz session not found.")
+    if session.learner_id != learner.id:
+        raise PermissionError("You do not have access to this quiz session.")
     if session.status != "active":
         raise ValueError("Quiz session is already completed.")
 
     question = QUESTION_BY_ID.get(question_id)
     if question is None:
         raise ValueError("Invalid question ID.")
-
-    learner = db.scalar(select(LearnerProfile).where(LearnerProfile.id == session.learner_id))
-    if learner is None:
-        raise ValueError("Learner profile not found.")
 
     clamped_time = max(100.0, min(120000.0, float(response_time_ms)))
     is_correct = (not timed_out) and (selected_option == question.correct_answer)
@@ -314,9 +312,8 @@ def submit_quiz_answer(
     }
 
 
-def get_quiz_history(db: Session, limit: int = 20) -> list[dict]:
-    """Return persisted quiz attempts ordered newest first."""
-    learner = ensure_default_learner(db)
+def get_quiz_history(db: Session, learner: LearnerProfile, limit: int = 20) -> list[dict]:
+    """Return persisted quiz attempts strictly for the signed-in learner, newest first."""
     attempts = db.scalars(
         select(QuizAttempt)
         .where(QuizAttempt.learner_id == learner.id)
