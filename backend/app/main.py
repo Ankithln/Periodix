@@ -4,9 +4,11 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 
 from app.config import settings
 from app.database import Base, SessionLocal, engine, run_sqlite_migrations
+from app.ml.recommender import evaluate_synthetic_benchmark
 from app.models import learner  # noqa: F401 - register ORM models before create_all
 from app.routes.achievements import router as achievements_router
 from app.routes.dashboard import router as dashboard_router
@@ -28,6 +30,8 @@ async def lifespan(_app: FastAPI):
         ensure_default_learner(db)
     finally:
         db.close()
+    # Pre-warm deterministic ML benchmark evaluation so /api/recommendations stays instant.
+    evaluate_synthetic_benchmark()
     yield
 
 
@@ -38,6 +42,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+app.add_middleware(GZipMiddleware, minimum_size=500)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
