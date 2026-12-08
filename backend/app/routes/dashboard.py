@@ -5,6 +5,8 @@ from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.models.learner import LearnerProfile
+from app.services.auth_service import get_current_learner, serialize_auth_user
 from app.services.dashboard_service import get_dashboard_summary, update_learner_profile
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
@@ -26,22 +28,20 @@ class ProfileUpdateRequest(BaseModel):
 
 
 @router.get("/summary")
-def read_dashboard_summary(db: Session = Depends(get_db)) -> dict:
+def read_dashboard_summary(
+    current_learner: LearnerProfile = Depends(get_current_learner),
+    db: Session = Depends(get_db),
+) -> dict:
     """Return real dashboard statistics, activity log, cold-start state, and phase roadmap."""
-    return get_dashboard_summary(db)
+    return get_dashboard_summary(db, current_learner)
 
 
 @router.patch("/profile")
-def patch_learner_profile(payload: ProfileUpdateRequest, db: Session = Depends(get_db)) -> dict:
-    """Persist updated learner display name and study focus to SQLite."""
-    learner = update_learner_profile(db, payload.display_name, payload.focus_goal)
-    return {
-        "id": learner.id,
-        "username": learner.username,
-        "display_name": learner.display_name,
-        "focus_goal": learner.focus_goal,
-        "xp": learner.xp,
-        "streak_days": learner.streak_days,
-        "last_active_at": learner.last_active_at.isoformat() if learner.last_active_at else None,
-        "created_at": learner.created_at.isoformat(),
-    }
+def patch_learner_profile(
+    payload: ProfileUpdateRequest,
+    current_learner: LearnerProfile = Depends(get_current_learner),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Persist updated display name and study focus for the authenticated learner."""
+    learner = update_learner_profile(db, current_learner, payload.display_name, payload.focus_goal)
+    return serialize_auth_user(learner)
