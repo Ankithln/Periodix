@@ -1,6 +1,6 @@
 """FastAPI endpoints for the Periodic Trends Laboratory."""
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Response
 
 from app.services.trends_service import compare_elements, get_periodic_trends
 
@@ -9,6 +9,7 @@ router = APIRouter(prefix="/api/trends", tags=["trends"])
 
 @router.get("")
 def read_trends(
+    response: Response,
     metric: str = Query(
         default="ionization_energy_ev",
         description="Metric key: atomic_radius_pm, electronegativity, ionization_energy_ev, atomic_mass",
@@ -17,6 +18,7 @@ def read_trends(
     group: str | None = Query(default=None),
 ) -> dict:
     """Return periodic trend series and scientific explanations."""
+    response.headers["Cache-Control"] = "public, max-age=3600"
     return get_periodic_trends(metric=metric, period=period, group=group)
 
 

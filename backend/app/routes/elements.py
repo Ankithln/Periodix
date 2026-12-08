@@ -1,6 +1,6 @@
 """FastAPI endpoints for the 118-element Periodic Table."""
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Response
 
 from app.services.element_service import (
     get_element_by_number,
@@ -13,6 +13,7 @@ router = APIRouter(prefix="/api/elements", tags=["elements"])
 
 @router.get("")
 def read_elements(
+    response: Response,
     search: str | None = Query(default=None, description="Filter by name, symbol, or atomic number"),
     category: str | None = Query(default=None, description="Filter by element family key"),
     group: str | None = Query(default=None, description="Filter by IUPAC group (1-18 or f-block)"),
@@ -20,6 +21,7 @@ def read_elements(
     state: str | None = Query(default=None, description="Filter by STP physical state"),
 ) -> dict:
     """Return validated chemical elements matching optional filters."""
+    response.headers["Cache-Control"] = "public, max-age=3600"
     return list_elements(
         search=search,
         category=category,
