@@ -17,6 +17,18 @@ CATEGORY_LABELS = {
     "unknown": "Unknown Properties",
 }
 
+_CATEGORY_COUNTS = Counter(el.category for el in VALIDATED_ELEMENTS)
+_CATEGORIES_META = [
+    {
+        "key": key,
+        "label": label,
+        "count": _CATEGORY_COUNTS.get(key, 0),
+    }
+    for key, label in CATEGORY_LABELS.items()
+]
+_ELEMENT_DICTS = [el.model_dump() for el in VALIDATED_ELEMENTS]
+_SYMBOL_INDEX = {el.symbol.lower(): idx for idx, el in enumerate(VALIDATED_ELEMENTS)}
+
 
 def list_elements(
     search: str | None = None,
@@ -63,20 +75,11 @@ def list_elements(
     if state and state != "all":
         results = [el for el in results if el.physical_state.lower() == state.lower()]
 
-    category_counts = Counter(el.category for el in VALIDATED_ELEMENTS)
-
     return {
         "total": len(VALIDATED_ELEMENTS),
         "filtered_count": len(results),
-        "categories": [
-            {
-                "key": key,
-                "label": label,
-                "count": category_counts.get(key, 0),
-            }
-            for key, label in CATEGORY_LABELS.items()
-        ],
-        "elements": [el.model_dump() for el in results],
+        "categories": _CATEGORIES_META,
+        "elements": [_ELEMENT_DICTS[el.atomic_number - 1] for el in results],
     }
 
 
@@ -84,13 +87,10 @@ def get_element_by_number(atomic_number: int) -> dict | None:
     """Return a single validated element record by atomic number (1..118)."""
     if not (1 <= atomic_number <= 118):
         return None
-    return VALIDATED_ELEMENTS[atomic_number - 1].model_dump()
+    return _ELEMENT_DICTS[atomic_number - 1]
 
 
 def get_element_by_symbol(symbol: str) -> dict | None:
     """Return a single validated element record by case-insensitive IUPAC symbol."""
-    normalized = symbol.strip().lower()
-    for el in VALIDATED_ELEMENTS:
-        if el.symbol.lower() == normalized:
-            return el.model_dump()
-    return None
+    idx = _SYMBOL_INDEX.get(symbol.strip().lower())
+    return _ELEMENT_DICTS[idx] if idx is not None else None
