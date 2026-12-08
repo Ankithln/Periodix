@@ -22,8 +22,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.data.quiz_bank import DIFFICULTIES, TOPICS
-from app.models.learner import QuestionHistory, TopicPerformance
-from app.services.dashboard_service import ensure_default_learner
+from app.models.learner import LearnerProfile, QuestionHistory, TopicPerformance
 
 TOPIC_TO_CODE = {topic: idx for idx, topic in enumerate(TOPICS)}
 DIFFICULTY_TO_CODE = {diff: idx for idx, diff in enumerate(DIFFICULTIES)}
@@ -168,9 +167,8 @@ def _build_real_learner_dataframe(history_rows: list[QuestionHistory]) -> pd.Dat
     return pd.DataFrame(records)
 
 
-def get_ml_recommendations(db: Session) -> dict:
-    """Run cold-start fallback or personalized RandomForestClassifier topic recommendations."""
-    learner = ensure_default_learner(db)
+def get_ml_recommendations(db: Session, learner: LearnerProfile) -> dict:
+    """Run cold-start fallback or personalized RandomForestClassifier topic recommendations for one learner."""
     synthetic_eval = evaluate_synthetic_benchmark()
 
     history_rows = db.scalars(
