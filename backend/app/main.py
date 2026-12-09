@@ -2,9 +2,10 @@
 
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import JSONResponse
 
 from app.config import settings
 from app.database import Base, SessionLocal, engine, run_sqlite_migrations
@@ -62,6 +63,15 @@ app.include_router(quiz_router)
 app.include_router(recommendations_router)
 app.include_router(trends_router)
 app.include_router(achievements_router)
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(_request: Request, exc: Exception) -> JSONResponse:
+    """Return structured 500 JSON inside CORSMiddleware so browsers see detail instead of opaque network failures."""
+    return JSONResponse(
+        status_code=500,
+        content={"detail": f"Internal server error: {type(exc).__name__}"},
+    )
 
 
 @app.get("/")
