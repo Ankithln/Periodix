@@ -7,9 +7,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 
 from app.config import settings
-from app.database import Base, engine, run_sqlite_migrations
+from app.database import Base, SessionLocal, engine, run_sqlite_migrations
 from app.ml.recommender import evaluate_synthetic_benchmark
 from app.models import learner  # noqa: F401 - register ORM models before create_all
+from app.models import pyq  # noqa: F401 - register PYQ & exam metadata ORM models
 from app.routes.achievements import router as achievements_router
 from app.routes.auth import router as auth_router
 from app.routes.dashboard import router as dashboard_router
@@ -18,13 +19,19 @@ from app.routes.health import router as health_router
 from app.routes.quiz import router as quiz_router
 from app.routes.recommendations import router as recommendations_router
 from app.routes.trends import router as trends_router
+from app.services.pyq_seed_service import ensure_pyq_database_seeded
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Initialize database schema, apply migrations, and pre-warm ML benchmark on startup."""
+    """Initialize database schema, apply migrations, seed PYQ bank, and pre-warm ML on startup."""
     Base.metadata.create_all(bind=engine)
     run_sqlite_migrations(engine)
+    db = SessionLocal()
+    try:
+        ensure_pyq_database_seeded(db)
+    finally:
+        db.close()
     # Pre-warm deterministic ML benchmark evaluation so /api/recommendations stays instant.
     evaluate_synthetic_benchmark()
     yield

@@ -39,29 +39,57 @@ engine = _create_engine(settings.database_url)
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine, future=True)
 
 
+def _add_column_if_missing(conn, dialect: str, table: str, column: str, ddl_type: str) -> None:
+    """Safely add a column on SQLite or PostgreSQL if absent."""
+    if dialect.startswith("sqlite"):
+        cols = {row[1] for row in conn.execute(text(f"PRAGMA table_info({table})")).fetchall()}
+        if cols and column not in cols:
+            conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl_type}"))
+    else:
+        conn.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column} {ddl_type}"))
+
+
 def run_sqlite_migrations(target_engine=engine) -> None:
     """Safely add newly introduced columns on existing SQLite and PostgreSQL databases."""
     dialect = str(target_engine.url)
     with target_engine.begin() as conn:
-        if dialect.startswith("sqlite"):
-            columns = {
-                row[1]
-                for row in conn.execute(text("PRAGMA table_info(learner_profiles)")).fetchall()
-            }
-            if not columns:
-                return
-            if "last_quiz_date" not in columns:
-                conn.execute(text("ALTER TABLE learner_profiles ADD COLUMN last_quiz_date VARCHAR(16)"))
-            if "email" not in columns:
-                conn.execute(text("ALTER TABLE learner_profiles ADD COLUMN email VARCHAR(160)"))
-                conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_learner_profiles_email ON learner_profiles (email)"))
-            if "password_hash" not in columns:
-                conn.execute(text("ALTER TABLE learner_profiles ADD COLUMN password_hash VARCHAR(255)"))
-        else:
-            conn.execute(text("ALTER TABLE learner_profiles ADD COLUMN IF NOT EXISTS last_quiz_date VARCHAR(16)"))
-            conn.execute(text("ALTER TABLE learner_profiles ADD COLUMN IF NOT EXISTS email VARCHAR(160)"))
-            conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_learner_profiles_email ON learner_profiles (email)"))
-            conn.execute(text("ALTER TABLE learner_profiles ADD COLUMN IF NOT EXISTS password_hash VARCHAR(255)"))
+        _add_column_if_missing(conn, dialect, "learner_profiles", "last_quiz_date", "VARCHAR(16)")
+        _add_column_if_missing(conn, dialect, "learner_profiles", "email", "VARCHAR(160)")
+        conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ix_learner_profiles_email ON learner_profiles (email)"))
+        _add_column_if_missing(conn, dialect, "learner_profiles", "password_hash", "VARCHAR(255)")
+
+        for col, ddl in (
+            ("practice_mode", "VARCHAR(32) DEFAULT 'mixed_pyq'"),
+            ("examination_code", "VARCHAR(48) DEFAULT 'all'"),
+            ("board_code", "VARCHAR(48)"),
+            ("class_code", "VARCHAR(32)"),
+            ("state_board", "VARCHAR(80)"),
+            ("exam_year", "INTEGER"),
+            ("chapter", "VARCHAR(120)"),
+            ("question_type", "VARCHAR(32)"),
+            ("source_category", "VARCHAR(32) DEFAULT 'all'"),
+            ("time_limit_total_sec", "INTEGER"),
+            ("question_ids_json", "TEXT"),
+        ):
+            _add_column_if_missing(conn, dialect, "quiz_sessions", col, ddl)
+
+        for col, ddl in (
+            ("examination_code", "VARCHAR(48)"),
+            ("chapter", "VARCHAR(120)"),
+            ("question_type", "VARCHAR(32) DEFAULT 'single_mcq'"),
+            ("is_verified_pyq", "BOOLEAN DEFAULT FALSE"),
+            ("submitted_answer_json", "TEXT"),
+        ):
+            _add_column_if_missing(conn, dialect, "question_history", col, ddl)
+
+        for col, ddl in (
+            ("examination_code", "VARCHAR(48) DEFAULT 'mixed_pyq'"),
+            ("practice_mode", "VARCHAR(32) DEFAULT 'mixed_pyq'"),
+            ("exam_year", "INTEGER"),
+            ("verified_pyq_count", "INTEGER DEFAULT 0"),
+            ("pyq_style_count", "INTEGER DEFAULT 0"),
+        ):
+            _add_column_if_missing(conn, dialect, "quiz_attempts", col, ddl)
 
 
 def get_db():
