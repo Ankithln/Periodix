@@ -18,7 +18,7 @@ from app.database import get_db
 from app.models.learner import ActivityEvent, LearnerProfile
 from app.services.achievement_service import compute_rank_from_xp
 
-PBKDF2_ITERATIONS = 200_000
+PBKDF2_ITERATIONS = 80_000
 security = HTTPBearer(auto_error=False)
 
 
@@ -141,13 +141,18 @@ def register_learner_account(
     normalized_username = username.strip().lower()
     normalized_email = email.strip().lower()
 
-    if db.scalar(select(LearnerProfile).where(LearnerProfile.username == normalized_username)) is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"Username '{normalized_username}' is already taken.",
+    existing = db.scalar(
+        select(LearnerProfile).where(
+            (LearnerProfile.username == normalized_username)
+            | (LearnerProfile.email == normalized_email)
         )
-
-    if db.scalar(select(LearnerProfile).where(LearnerProfile.email == normalized_email)) is not None:
+    )
+    if existing is not None:
+        if existing.username == normalized_username:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Username '{normalized_username}' is already taken.",
+            )
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Email '{normalized_email}' is already registered.",
@@ -196,6 +201,9 @@ def authenticate_learner(db: Session, identifier: str, password: str) -> tuple[L
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid username/email or password.",
         )
+
+    if learner.password_hash and f"${PBKDF2_ITERATIONS}$" not in learner.password_hash:
+        learner.password_hash = hash_password(password)
 
     learner.last_active_at = datetime.now(timezone.utc)
     db.commit()

@@ -62,12 +62,16 @@ def serialize_pyq_for_client(
     item: QuestionBankItem,
     *,
     custom_exam_name: str | None = None,
+    exam_map: dict[int, Examination] | None = None,
+    board_map: dict[int, ExamBoard] | None = None,
+    class_map: dict[int, ExamClassLevel] | None = None,
+    answer_key_map: dict[str, AnswerKey] | None = None,
 ) -> dict:
     """Serialize QuestionBankItem safely without leaking answer key before submission."""
-    exam = db.scalar(select(Examination).where(Examination.id == item.examination_id))
-    board = db.scalar(select(ExamBoard).where(ExamBoard.id == item.board_id))
-    cls = db.scalar(select(ExamClassLevel).where(ExamClassLevel.id == item.class_id))
-    answer_key = db.scalar(select(AnswerKey).where(AnswerKey.question_id == item.id))
+    exam = exam_map.get(item.examination_id) if exam_map is not None else db.scalar(select(Examination).where(Examination.id == item.examination_id))
+    board = board_map.get(item.board_id) if board_map is not None else db.scalar(select(ExamBoard).where(ExamBoard.id == item.board_id))
+    cls = class_map.get(item.class_id) if class_map is not None else db.scalar(select(ExamClassLevel).where(ExamClassLevel.id == item.class_id))
+    answer_key = answer_key_map.get(item.id) if answer_key_map is not None else db.scalar(select(AnswerKey).where(AnswerKey.question_id == item.id))
 
     options_parsed = json.loads(item.options_json) if item.options_json else None
     exam_name = custom_exam_name.strip() if (custom_exam_name and custom_exam_name.strip()) else (exam.name if exam else "Chemistry Exam")
@@ -201,6 +205,7 @@ def list_pyq_questions(
     question_type: str = "all",
     source_category: str = "all",
     include_disputed: bool = False,
+    summary_only: bool = False,
 ) -> dict:
     """List matching PYQ & practice items with verification badges and source references."""
     _ensure_seeded(db)
@@ -218,19 +223,51 @@ def list_pyq_questions(
         source_category=source_category,
         include_disputed=include_disputed,
     )
+    verified_count = sum(1 for q in items if q.is_verified_pyq)
+    style_count = sum(
+        1 for q in items if not q.is_verified_pyq and q.verification_status == "pyq_style_practice"
+    )
+    disputed_count = sum(1 for q in items if q.verification_status == "disputed_review")
+
+    if summary_only:
+        return {
+            "count": len(items),
+            "verified_pyq_count": verified_count,
+            "pyq_style_count": style_count,
+            "disputed_count": disputed_count,
+            "questions": [],
+        }
+
+    exam_map = {e.id: e for e in db.scalars(select(Examination)).all()}
+    board_map = {b.id: b for b in db.scalars(select(ExamBoard)).all()}
+    class_map = {c.id: c for c in db.scalars(select(ExamClassLevel)).all()}
+    q_ids = [q.id for q in items]
+    ak_map = (
+        {ak.question_id: ak for ak in db.scalars(select(AnswerKey).where(AnswerKey.question_id.in_(q_ids))).all()}
+        if q_ids
+        else {}
+    )
+
     serialized = []
     for item in items:
-        row = serialize_pyq_for_client(db, item)
-        ak = db.scalar(select(AnswerKey).where(AnswerKey.question_id == item.id))
+        row = serialize_pyq_for_client(
+            db,
+            item,
+            exam_map=exam_map,
+            board_map=board_map,
+            class_map=class_map,
+            answer_key_map=ak_map,
+        )
+        ak = ak_map.get(item.id)
         row["disputed_flag"] = bool(ak.disputed_flag) if ak else False
         row["dispute_note"] = ak.dispute_note if ak else None
         serialized.append(row)
 
     return {
         "count": len(serialized),
-        "verified_pyq_count": sum(1 for s in serialized if s["is_verified_pyq"]),
-        "pyq_style_count": sum(1 for s in serialized if not s["is_verified_pyq"] and s["verification_status"] == "pyq_style_practice"),
-        "disputed_count": sum(1 for s in serialized if s["verification_status"] == "disputed_review"),
+        "verified_pyq_count": verified_count,
+        "pyq_style_count": style_count,
+        "disputed_count": disputed_count,
         "questions": serialized,
     }
 
