@@ -141,11 +141,6 @@ class TopicPerformance(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     learner_id: Mapped[int] = mapped_column(ForeignKey("learner_profiles.id"), nullable=False, index=True)
-    examination_code: Mapped[str] = mapped_column(String(48), nullable=False, default="mixed_pyq")
-    practice_mode: Mapped[str] = mapped_column(String(32), nullable=False, default="mixed_pyq")
-    exam_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    verified_pyq_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
-    pyq_style_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     topic: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     correct: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
