@@ -71,6 +71,7 @@ def browse_pyq_questions(
     question_type: str = Query(default="all"),
     source_category: str = Query(default="all"),
     include_disputed: bool = Query(default=False),
+    summary_only: bool = Query(default=False),
     db: Session = Depends(get_db),
 ) -> dict:
     """Browse and filter verified PYQs and PYQ-style practice questions."""
@@ -87,6 +88,7 @@ def browse_pyq_questions(
         question_type=question_type,
         source_category=source_category,
         include_disputed=include_disputed,
+        summary_only=summary_only,
     )
 
 
