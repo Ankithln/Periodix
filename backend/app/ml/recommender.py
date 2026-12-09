@@ -23,6 +23,8 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.data.quiz_bank import DIFFICULTIES, TOPICS
 from app.models.learner import LearnerProfile, QuestionHistory, TopicPerformance
+from app.models.pyq import Examination, QuestionBankItem
+from app.services.pyq_seed_service import ensure_pyq_database_seeded
 
 TOPIC_TO_CODE = {topic: idx for idx, topic in enumerate(TOPICS)}
 DIFFICULTY_TO_CODE = {diff: idx for idx, diff in enumerate(DIFFICULTIES)}
@@ -167,8 +169,112 @@ def _build_real_learner_dataframe(history_rows: list[QuestionHistory]) -> pd.Dat
     return pd.DataFrame(records)
 
 
+def _build_pyq_chapter_insights(
+    db: Session,
+    history_rows: list[QuestionHistory],
+    weak_domains: list[str],
+    recommended_diff_by_domain: dict[str, str],
+) -> tuple[list[dict], list[dict], list[dict]]:
+    """Compute weak chapters, revision priorities, and recommended PYQs strictly without inventing PYQs."""
+    if db.scalar(select(Examination.id).limit(1)) is None:
+        ensure_pyq_database_seeded(db)
+
+    chapter_stats: dict[str, dict] = {}
+    for row in history_rows:
+        ch = row.chapter or row.topic
+        bucket = chapter_stats.setdefault(
+            ch,
+            {"chapter": ch, "ml_domain": row.topic, "attempts": 0, "correct": 0, "rt_sum": 0.0},
+        )
+        bucket["attempts"] += 1
+        if row.is_correct:
+            bucket["correct"] += 1
+        bucket["rt_sum"] += row.response_time_ms / 1000.0
+
+    weak_chapters = []
+    for bucket in chapter_stats.values():
+        acc = round((bucket["correct"] / bucket["attempts"]) * 100.0, 1)
+        avg_rt = round(bucket["rt_sum"] / bucket["attempts"], 2)
+        status = "weak" if acc < 65.0 else ("developing" if acc < 82.0 else "strong")
+        weak_chapters.append(
+            {
+                "chapter": bucket["chapter"],
+                "ml_domain": bucket["ml_domain"],
+                "attempts": bucket["attempts"],
+                "accuracy_pct": acc,
+                "avg_response_time_sec": avg_rt,
+                "status": status,
+                "recommended_difficulty": recommended_diff_by_domain.get(bucket["ml_domain"], "easy"),
+            }
+        )
+    weak_chapters.sort(key=lambda item: (item["accuracy_pct"], -item["attempts"]))
+
+    # Fetch non-disputed PYQs (verified first) matching weak domains / chapters
+    candidates = db.scalars(
+        select(QuestionBankItem)
+        .where(QuestionBankItem.verification_status != "disputed_review")
+        .order_by(QuestionBankItem.is_verified_pyq.desc(), QuestionBankItem.exam_year.desc())
+    ).all()
+    exams_by_id = {e.id: e for e in db.scalars(select(Examination)).all()}
+
+    answered_ids = {r.question_id for r in history_rows}
+    recommended_pyqs = []
+    seen_q_ids: set[str] = set()
+    weak_chapter_names = [wc["chapter"] for wc in weak_chapters if wc["status"] == "weak"]
+
+    for target_list in (weak_chapter_names, weak_domains, []):
+        for q in candidates:
+            if len(recommended_pyqs) >= 4:
+                break
+            if q.id in seen_q_ids:
+                continue
+            if target_list is weak_chapter_names and q.chapter not in weak_chapter_names:
+                continue
+            if target_list is weak_domains and q.ml_domain not in weak_domains:
+                continue
+            if q.id in answered_ids and len(candidates) > len(answered_ids) + 4:
+                continue
+            exam = exams_by_id.get(q.examination_id)
+            seen_q_ids.add(q.id)
+            recommended_pyqs.append(
+                {
+                    "question_id": q.id,
+                    "examination_code": exam.code if exam else "cbse_11_chem",
+                    "examination_name": exam.name if exam else "Chemistry Exam",
+                    "exam_year": q.exam_year,
+                    "chapter": q.chapter,
+                    "topic": q.topic,
+                    "ml_domain": q.ml_domain,
+                    "difficulty": q.difficulty,
+                    "question_type": q.question_type,
+                    "prompt_preview": q.prompt[:160] + ("..." if len(q.prompt) > 160 else ""),
+                    "is_verified_pyq": q.is_verified_pyq,
+                    "source_label": "Verified Authentic PYQ" if q.is_verified_pyq else "PYQ-Style Practice Question",
+                    "source_reference": q.source_reference,
+                }
+            )
+        if len(recommended_pyqs) >= 4:
+            break
+
+    revision_priorities = []
+    for idx, ch in enumerate(weak_chapters[:3]):
+        revision_priorities.append(
+            {
+                "priority": "high" if idx == 0 else "medium",
+                "chapter": ch["chapter"],
+                "recommended_difficulty": ch["recommended_difficulty"],
+                "reason": (
+                    f"{ch['accuracy_pct']}% accuracy across {ch['attempts']} response(s) "
+                    f"({ch['avg_response_time_sec']}s avg pace)."
+                ),
+            }
+        )
+
+    return weak_chapters, recommended_pyqs, revision_priorities
+
+
 def get_ml_recommendations(db: Session, learner: LearnerProfile) -> dict:
-    """Run cold-start fallback or personalized RandomForestClassifier topic recommendations for one learner."""
+    """Run cold-start fallback or personalized RandomForestClassifier topic & PYQ recommendations."""
     synthetic_eval = evaluate_synthetic_benchmark()
 
     history_rows = db.scalars(
@@ -187,6 +293,12 @@ def get_ml_recommendations(db: Session, learner: LearnerProfile) -> dict:
 
     if real_count < min_required:
         remaining = min_required - real_count
+        weak_chapters, recommended_pyqs, revision_priorities = _build_pyq_chapter_insights(
+            db,
+            history_rows,
+            ["Element Symbols & Identities", "Periodic Trends"],
+            {t: "easy" for t in TOPICS},
+        )
         return {
             "mode": "cold_start",
             "ready_for_ml": False,
@@ -195,12 +307,15 @@ def get_ml_recommendations(db: Session, learner: LearnerProfile) -> dict:
             "model_trained_on": "none (cold-start heuristic active)",
             "summary": (
                 f"Cold-start fallback active: {real_count}/{min_required} real answered questions "
-                f"recorded in SQLite ({remaining} more needed before RandomForestClassifier "
+                f"recorded ({remaining} more needed before RandomForestClassifier "
                 f"personalizes from your actual response times and accuracy)."
             ),
             "held_out_real_evaluation": None,
             "synthetic_evaluation": synthetic_eval,
             "feature_importances": [],
+            "weak_chapters": weak_chapters,
+            "recommended_pyqs": recommended_pyqs,
+            "revision_priorities": revision_priorities,
             "topic_predictions": [
                 {
                     "topic": topic,
@@ -400,6 +515,15 @@ def get_ml_recommendations(db: Session, learner: LearnerProfile) -> dict:
         )
     ]
 
+    weak_domains = [item["topic"] for item in ranked[:2]]
+    diff_map = {item["topic"]: item["recommended_difficulty"] for item in topic_predictions}
+    weak_chapters, recommended_pyqs, revision_priorities = _build_pyq_chapter_insights(
+        db,
+        history_rows,
+        weak_domains,
+        diff_map,
+    )
+
     payload = {
         "mode": "ml_personalized",
         "ready_for_ml": True,
@@ -413,6 +537,9 @@ def get_ml_recommendations(db: Session, learner: LearnerProfile) -> dict:
         "held_out_real_evaluation": held_out_real_eval,
         "synthetic_evaluation": synthetic_eval,
         "feature_importances": importances,
+        "weak_chapters": weak_chapters,
+        "recommended_pyqs": recommended_pyqs,
+        "revision_priorities": revision_priorities,
         "topic_predictions": topic_predictions,
         "recommendations": recommendations,
     }
